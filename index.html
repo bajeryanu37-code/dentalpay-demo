@@ -42,6 +42,22 @@
   dialog::backdrop { background: rgb(18 59 50 / 55%) }
   dialog form { display: grid; align-items: stretch }
   dialog .actions { margin: 8px 0 0 }
+  #estimate-dialog { width: min(940px, calc(100% - 24px)); max-height: 92vh }
+  .estimate-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px }
+  .estimate-layout > section { margin: 0 }
+  .estimate-layout form, .catalog { display: grid; gap: 8px }
+  .catalog { max-height: 220px; overflow: auto; margin: 0; padding: 4px }
+  .catalog label, .tooth-grid label { display: flex; align-items: center; gap: 6px; cursor: pointer }
+  .catalog label { justify-content: space-between; padding: 8px; border: 1px solid #d6e4dd; border-radius: 8px }
+  .catalog label:has(input:checked), .tooth-grid label:has(input:checked) { background: #dcefe5; border-color: #11634e }
+  .catalog label strong { margin-left: auto; white-space: nowrap }
+  .tooth-grid { display: grid; gap: 4px; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)) }
+  .tooth-grid label { border: 1px solid #d6e4dd; border-radius: 6px; padding: 4px }
+  .estimate-lines { list-style: none; padding: 0; margin: 0 }
+  .estimate-lines li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 10px 0; border-top: 1px solid #e1ebe5; overflow-wrap: anywhere }
+  .estimate-lines button { padding: 4px 8px; font-size: .85rem }
+  .estimate-footer { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px }
+  @media (max-width: 720px) { .estimate-layout { grid-template-columns: 1fr } }
 </style>
 </head>
 <body>
@@ -60,12 +76,39 @@
     <p id="profile-message" role="status" hidden></p>
   </form>
 </dialog>
+<dialog id="estimate-dialog" aria-labelledby="estimate-title">
+  <h2 id="estimate-title">Создать план лечения</h2>
+  <div class="estimate-layout">
+    <section aria-label="Каталог услуг">
+      <form id="catalog-form">
+        <label>Поиск услуги <input id="service-search" type="text" placeholder="Например, кариес"></label>
+        <div class="catalog" id="catalog" role="group" aria-label="Услуги"></div>
+        <fieldset>
+          <legend>Выберите зубы</legend>
+          <div class="tooth-grid" id="tooth-grid"></div>
+        </fieldset>
+        <button id="add-items" disabled>Добавить в смету</button>
+      </form>
+    </section>
+    <section>
+      <h3>Смета</h3>
+      <p class="muted" id="estimate-empty">Выберите услугу и номера зубов.</p>
+      <ul class="estimate-lines" id="estimate-lines"></ul>
+      <p id="estimate-total" role="status"></p>
+      <p id="estimate-message" role="status" hidden></p>
+    </section>
+  </div>
+  <div class="estimate-footer">
+    <button id="estimate-save" disabled>Сохранить черновик</button>
+    <button id="estimate-cancel" class="secondary">Отмена</button>
+  </div>
+</dialog>
 <main>
   <h1>План лечения</h1>
   <p class="muted">Демо для вымышленного пациента — Анна Соколова.</p>
   <div class="actions">
     <label>План <select id="plan-choice"></select></label>
-    <button id="new-plan" class="secondary">Новый план</button>
+    <button id="new-plan">Создать план лечения</button>
   </div>
   <nav aria-label="Режим просмотра">
     <button id="doctor-view" aria-pressed="true">Кабинет врача</button>
@@ -75,7 +118,7 @@
     <section>
       <h2>План Анны Соколовой</h2>
       <p class="muted" id="profile-summary" hidden></p>
-      <p class="muted">Добавьте этапы и процедуры. Опубликуйте план, чтобы пациент мог его увидеть.</p>
+      <p class="muted">Добавьте услуги из каталога и опубликуйте план, чтобы пациент мог его увидеть.</p>
       <form id="stage-form">
         <label>Название этапа <input name="name" type="text" maxlength="80" placeholder="Например, диагностика" required></label>
         <button>Добавить этап</button>
@@ -85,6 +128,7 @@
         <button id="publish">Опубликовать для пациента</button>
       </div>
       <p id="publication" class="muted"></p>
+      <p id="plan-estimate" hidden></p>
     </section>
     <div id="editor"></div>
   </div>
@@ -113,6 +157,138 @@
   const profileFields = ['doctorName', 'specialty', 'clinic'];
   const profileForm = byId('profile-form');
   const profileDialog = byId('profile-dialog');
+  const estimateDialog = byId('estimate-dialog');
+  const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 });
+  const catalog = [
+    { name: 'Лечение кариеса', price: 7500, keywords: 'кариес' },
+    { name: 'Лечение каналов — фронтальный зуб', price: 8000, keywords: 'эндодонтия передний резец клык' },
+    { name: 'Лечение каналов — премоляр', price: 10000, keywords: 'эндодонтия' },
+    { name: 'Лечение каналов — моляр', price: 15000, keywords: 'эндодонтия маляр' },
+    { name: 'Пломбировка каналов', price: 2000, keywords: 'эндодонтия' },
+    { name: 'Восстановление зуба пломбой после эндодонтического лечения', price: 10000, keywords: 'пломба реставрация' },
+    { name: 'Удаление зуба', price: 5000 },
+    { name: 'Удаление зуба мудрости', price: 9000, keywords: 'восьмерка' },
+    { name: 'Имплантация', price: 20000, keywords: 'имплант' },
+    { name: 'Формирователь десны', price: 5000 },
+    { name: 'Циркониевая коронка на зуб', price: 20000, keywords: 'циркон' },
+    { name: 'Циркониевая коронка на имплантат', price: 25000, keywords: 'циркон имплант' }
+  ];
+  let estimateItems = [];
+  let estimateStage = null;
+  let selectedService = null;
+  const checkedTeeth = () => [...byId('tooth-grid').querySelectorAll('input:checked')];
+  const procedureTitle = procedure => procedure.tooth ? procedure.name + ' · зуб ' + procedure.tooth : procedure.name;
+  const priceTotal = items => items.reduce((sum, item) => sum + (item.price ?? 0), 0);
+
+  function updateAddButton() {
+    byId('add-items').disabled = !selectedService || !checkedTeeth().length;
+  }
+
+  function renderCatalog() {
+    const normalize = value => value.toLocaleLowerCase('ru').replaceAll('ё', 'е');
+    const terms = normalize(byId('service-search').value.trim()).split(/\s+/).filter(Boolean);
+    const matches = catalog.filter(service => {
+      const searchable = normalize(service.name + ' ' + (service.keywords ?? ''));
+      return terms.every(term => searchable.includes(term));
+    });
+    if (!matches.includes(selectedService)) selectedService = null;
+    byId('catalog').replaceChildren(...matches.map(service => {
+      const label = make('label');
+      const radio = make('input');
+      radio.type = 'radio';
+      radio.name = 'service';
+      radio.checked = service === selectedService;
+      radio.addEventListener('change', () => {
+        selectedService = service;
+        updateAddButton();
+      });
+      label.append(radio, make('span', service.name), make('strong', rubles.format(service.price)));
+      return label;
+    }));
+    if (!matches.length) byId('catalog').append(make('span', 'Услуги не найдены.'));
+    updateAddButton();
+  }
+
+  function renderEstimate() {
+    byId('estimate-empty').hidden = estimateItems.length > 0;
+    byId('estimate-save').disabled = !estimateItems.length;
+    byId('estimate-lines').replaceChildren(...estimateItems.map((item, index) => {
+      const row = make('li');
+      const remove = make('button', 'Убрать');
+      remove.type = 'button';
+      remove.className = 'secondary';
+      remove.setAttribute('aria-label', 'Убрать: ' + procedureTitle(item));
+      remove.addEventListener('click', () => {
+        estimateItems.splice(index, 1);
+        renderEstimate();
+        byId('service-search').focus();
+      });
+      row.append(make('strong', procedureTitle(item)), make('span', rubles.format(item.price)), remove);
+      return row;
+    }));
+    byId('estimate-total').textContent = 'Итого: ' + rubles.format(priceTotal(estimateItems));
+  }
+
+  function openEstimate(stageIndex = null) {
+    estimateStage = stageIndex;
+    estimateItems = [];
+    selectedService = null;
+    byId('catalog-form').reset();
+    byId('tooth-grid').querySelectorAll('input').forEach(input => { input.checked = false; });
+    byId('estimate-message').hidden = true;
+    byId('estimate-title').textContent = stageIndex === null ? 'Создать план лечения' : 'Добавить услуги · ' + plan.draft[stageIndex].name;
+    byId('estimate-save').textContent = stageIndex === null ? 'Сохранить черновик' : 'Добавить в этап';
+    renderCatalog();
+    renderEstimate();
+    estimateDialog.showModal();
+    byId('service-search').focus();
+  }
+
+  for (const quadrant of [1, 2, 3, 4]) {
+    for (let position = 1; position <= 8; position++) {
+      const tooth = String(quadrant * 10 + position);
+      const label = make('label');
+      const input = make('input');
+      input.type = 'checkbox';
+      input.value = tooth;
+      label.append(input, make('span', tooth));
+      byId('tooth-grid').append(label);
+    }
+  }
+  byId('tooth-grid').addEventListener('change', updateAddButton);
+  byId('service-search').addEventListener('input', renderCatalog);
+  byId('estimate-cancel').addEventListener('click', () => estimateDialog.close());
+  byId('catalog-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!selectedService) return;
+    const teeth = checkedTeeth();
+    for (const tooth of teeth) {
+      estimateItems.push({ name: selectedService.name, price: selectedService.price, tooth: tooth.value, done: false });
+      tooth.checked = false;
+    }
+    updateAddButton();
+    renderEstimate();
+  });
+  byId('estimate-save').addEventListener('click', () => {
+    if (!estimateItems.length) return;
+    const previous = selectedPlan;
+    let next;
+    if (estimateStage === null) {
+      next = { ...emptyPlan(), draft: [{ name: 'Лечение', procedures: estimateItems.slice() }] };
+      selectedPlan = plans.length;
+    } else {
+      next = structuredClone(plan);
+      next.draft[estimateStage].procedures.push(...estimateItems);
+    }
+    if (save(next, 'Смета сохранена в черновике плана.')) {
+      estimateDialog.close();
+    } else {
+      selectedPlan = previous;
+      const message = byId('estimate-message');
+      message.textContent = 'Не удалось сохранить смету в браузере.';
+      message.hidden = false;
+    }
+  });
 
   function renderProfile() {
     byId('doctor-profile').hidden = view === 'patient';
@@ -164,12 +340,13 @@
       localStorage.setItem(plansKey, JSON.stringify(updated));
     } catch {
       byId('message').textContent = 'Не удалось сохранить план в этом браузере.';
-      return;
+      return false;
     }
     plans = updated;
     plan = next;
     render();
     byId('message').textContent = message;
+    return true;
   }
 
   function stageCard(stage) {
@@ -190,6 +367,12 @@
     const changes = JSON.stringify(plan.draft) !== JSON.stringify(plan.published);
     byId('publish').disabled = !ready || !changes;
     byId('sample').disabled = plan.draft.length > 0;
+    const procedures = plan.draft.flatMap(stage => stage.procedures);
+    const priced = procedures.filter(procedure => Number.isFinite(procedure.price));
+    const estimate = byId('plan-estimate');
+    estimate.hidden = !priced.length;
+    estimate.textContent = 'Итого по смете: ' + rubles.format(priceTotal(priced))
+      + (priced.length < procedures.length ? ' · позиции без цены не включены' : '');
     byId('publication').textContent = !plan.published.length ? 'План пока не опубликован.' :
       changes ? 'У пациента видна опубликованная версия. В черновике есть новые процедуры или этапы.' :
       'План опубликован. Отметки о выполнении обновляются автоматически.';
@@ -212,28 +395,15 @@
           save(next, published ? 'Отметка обновлена в профиле пациента.' : 'Отметка сохранена в черновике.');
           editor.querySelectorAll('.stage')[stageIndex].querySelectorAll('input[type=checkbox]')[procedureIndex].focus();
         });
-        label.append(checkbox, make('strong', procedure.name));
-        row.append(label, make('span', procedure.done ? 'Выполнена' : 'Запланирована'));
+        label.append(checkbox, make('strong', procedureTitle(procedure)));
+        const status = procedure.done ? 'Выполнена' : 'Запланирована';
+        row.append(label, make('span', Number.isFinite(procedure.price) ? rubles.format(procedure.price) + ' · ' + status : status));
         card.append(row);
       });
-      const form = make('form');
-      const label = make('label', 'Название процедуры');
-      const name = make('input');
-      name.type = 'text';
-      name.maxLength = 100;
-      name.required = true;
-      label.append(name);
-      form.append(label, make('button', 'Добавить процедуру'));
-      form.addEventListener('submit', event => {
-        event.preventDefault();
-        const title = name.value.trim();
-        if (!title) return;
-        const next = structuredClone(plan);
-        next.draft[stageIndex].procedures.push({ name: title, done: false });
-        save(next, 'Процедура добавлена.');
-        editor.querySelectorAll('form')[stageIndex].querySelector('input').focus();
-      });
-      card.append(form);
+      const add = make('button', 'Добавить услуги');
+      add.className = 'secondary';
+      add.addEventListener('click', () => openEstimate(stageIndex));
+      card.append(add);
       editor.append(card);
     });
   }
@@ -265,7 +435,7 @@
       for (const procedure of stage.procedures) {
         const row = make('div');
         row.className = 'procedure';
-        row.append(make('strong', procedure.name), make('span', procedure.done ? 'Выполнена' : 'Запланирована'));
+        row.append(make('strong', procedureTitle(procedure)), make('span', procedure.done ? 'Выполнена' : 'Запланирована'));
         card.append(row);
       }
       timeline.append(card);
@@ -298,12 +468,7 @@
     byId('message').textContent = '';
     render();
   });
-  byId('new-plan').addEventListener('click', () => {
-    const previous = selectedPlan;
-    selectedPlan = plans.length;
-    save(emptyPlan(), 'Открыт новый черновик.');
-    if (selectedPlan >= plans.length) selectedPlan = previous;
-  });
+  byId('new-plan').addEventListener('click', () => openEstimate());
   for (const role of ['doctor', 'patient']) {
     byId(role + '-view').addEventListener('click', () => {
       view = role;
