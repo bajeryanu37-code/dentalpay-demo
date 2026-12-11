@@ -47,13 +47,22 @@
   .estimate-layout > section { margin: 0 }
   .estimate-layout form, .catalog { display: grid; gap: 8px }
   .catalog { max-height: 220px; overflow: auto; margin: 0; padding: 4px }
-  .catalog label, .tooth-grid label { display: flex; align-items: center; gap: 6px; cursor: pointer }
+  .catalog label { display: flex; align-items: center; gap: 6px; cursor: pointer }
   .catalog label { justify-content: space-between; padding: 8px; border: 1px solid #d6e4dd; border-radius: 8px }
-  .catalog label:has(input:checked), .tooth-grid label:has(input:checked) { background: #dcefe5; border-color: #11634e }
+  .catalog label:has(input:checked) { background: #dcefe5; border-color: #11634e }
   .catalog label strong { margin-left: auto; white-space: nowrap }
   .catalog label > span { min-width: 0 }
-  .tooth-grid { display: grid; gap: 4px; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)) }
-  .tooth-grid label { border: 1px solid #d6e4dd; border-radius: 6px; padding: 4px }
+  #tooth-dialog { width: min(840px, calc(100% - 24px)); padding: clamp(12px, 3vw, 24px) }
+  .tooth-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+  .quadrant { min-width: 0; border: 1px solid #d6e4dd; background: #f4f7f5; border-radius: 10px; padding: 8px }
+  .quadrant h3 { margin-bottom: 6px; color: #48665c; font-size: .85rem }
+  .quadrant-teeth { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px }
+  .quadrant label { position: relative; display: grid; place-items: center; min-height: 38px; border: 1px solid #a7bdb2; border-radius: 7px; background: white; font-weight: 650; cursor: pointer }
+  .quadrant label:hover { background: #e4f2eb }
+  .quadrant label:has(input:checked) { background: #11634e; color: white; border-color: #11634e }
+  .quadrant label:has(input:focus-visible) { outline: 3px solid #ba790c; outline-offset: 2px }
+  .quadrant input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer }
+  @media (max-width: 660px) { .quadrant-teeth { grid-template-columns: repeat(4, minmax(0, 1fr)) } }
   .estimate-lines { list-style: none; padding: 0; margin: 0 }
   .estimate-lines li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 10px 0; border-top: 1px solid #e1ebe5; overflow-wrap: anywhere }
   .estimate-lines button { padding: 4px 8px; font-size: .85rem }
@@ -105,6 +114,7 @@
 <dialog id="tooth-dialog" aria-labelledby="tooth-title">
   <h2 id="tooth-title">Выбрать зуб</h2>
   <p id="tooth-service" class="muted"></p>
+  <p class="muted">Формула FDI · вид со стороны врача</p>
   <form id="tooth-form">
     <div class="tooth-grid" id="tooth-grid" role="group" aria-label="Номер зуба"></div>
     <div class="actions">
@@ -287,17 +297,34 @@
     byId('service-search').focus();
   }
 
-  for (const quadrant of [1, 2, 3, 4]) {
-    for (let position = 1; position <= 8; position++) {
-      const tooth = String(quadrant * 10 + position);
+  const quadrants = [
+    { number: 1, title: 'Верхний правый', reversed: true },
+    { number: 2, title: 'Верхний левый', reversed: false },
+    { number: 4, title: 'Нижний правый', reversed: true },
+    { number: 3, title: 'Нижний левый', reversed: false }
+  ];
+  for (const { number, title, reversed } of quadrants) {
+    const group = make('div');
+    group.className = 'quadrant';
+    const heading = make('h3', number + ' · ' + title);
+    heading.id = 'quadrant-' + number;
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-labelledby', heading.id);
+    const teeth = make('div');
+    teeth.className = 'quadrant-teeth';
+    for (let index = 0; index < 8; index++) {
+      const position = reversed ? 8 - index : 1 + index;
+      const tooth = String(number * 10 + position);
       const label = make('label');
       const input = make('input');
       input.type = 'radio';
       input.name = 'tooth';
       input.value = tooth;
       label.append(input, make('span', tooth));
-      byId('tooth-grid').append(label);
+      teeth.append(label);
     }
+    group.append(heading, teeth);
+    byId('tooth-grid').append(group);
   }
   toothForm.addEventListener('change', () => { byId('tooth-confirm').disabled = !toothForm.elements.tooth.value; });
   byId('tooth-cancel').addEventListener('click', () => toothDialog.close());
