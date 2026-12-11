@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DentalPay — план лечения</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f4f7f5; color: #172f29; font: 16px system-ui, sans-serif }
+  header { background: #123b32; color: white; padding: 18px 24px }
+  header div, main { max-width: 860px; margin: auto }
+  main { padding: 36px 20px 60px }
+  h1 { font-size: clamp(30px, 6vw, 46px); margin: 0 }
+  h2 { margin: 0 0 10px; font-size: 24px }
+  h3 { margin: 0; font-size: 18px }
+  p { line-height: 1.5 }
+  .muted { color: #48665c }
+  nav, .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 }
+  section, .stage { background: white; border: 1px solid #d6e4dd; border-radius: 16px; padding: 20px; margin-bottom: 12px }
+  .stage { border-left: 5px solid #9bb4a8 }
+  .stage.current { border-left-color: #ba790c }
+  .stage.complete { border-left-color: #258668 }
+  .stage-heading, .procedure { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+  .stage-heading { margin-bottom: 10px }
+  .procedure { padding: 10px 0; border-top: 1px solid #e1ebe5; overflow-wrap: anywhere }
+  .procedure label { display: flex; align-items: baseline; gap: 8px }
+  .stage-heading span, .procedure span { color: #48665c; font-size: .9rem }
+  form { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin: 14px 0 0 }
+  form label { display: grid; flex: 1 1 220px; gap: 6px }
+  button, input { font: inherit }
+  button { background: #11634e; color: white; border: 1px solid #11634e; border-radius: 9px; padding: 9px 13px; font-weight: 650; cursor: pointer }
+  button.secondary { background: white; color: #184a3f; border-color: #a7bdb2 }
+  button:disabled { opacity: .55; cursor: default }
+  button:focus-visible, input:focus-visible { outline: 3px solid #ba790c; outline-offset: 3px }
+  input[type=text] { padding: 9px 10px; border: 1px solid #9db5aa; border-radius: 8px; width: 100% }
+  input[type=checkbox], progress { accent-color: #11634e }
+  progress { width: 100%; height: 18px }
+  #message { min-height: 1.5em }
+  [hidden] { display: none !important }
+</style>
+</head>
+<body>
+<header><div><strong>DentalPay</strong></div></header>
+<main>
+  <h1>План лечения</h1>
+  <p class="muted">Демо для вымышленного пациента — Анна Соколова.</p>
+  <nav aria-label="Режим просмотра">
+    <button id="doctor-view" aria-pressed="true">Кабинет врача</button>
+    <button id="patient-view" aria-pressed="false" class="secondary">Профиль пациента</button>
+  </nav>
+  <div id="doctor">
+    <section>
+      <h2>План Анны Соколовой</h2>
+      <p class="muted">Добавьте этапы и процедуры. Опубликуйте план, чтобы пациент мог его увидеть.</p>
+      <form id="stage-form">
+        <label>Название этапа <input name="name" type="text" maxlength="80" placeholder="Например, диагностика" required></label>
+        <button>Добавить этап</button>
+      </form>
+      <div class="actions">
+        <button id="sample" class="secondary">Заполнить примером</button>
+        <button id="publish">Опубликовать для пациента</button>
+      </div>
+      <p id="publication" class="muted"></p>
+    </section>
+    <div id="editor"></div>
+  </div>
+  <div id="patient" hidden>
+    <section id="progress"></section>
+    <div id="timeline"></div>
+  </div>
+  <p id="message" role="status"></p>
+</main>
+<script>
+  const key = 'dentalpay-treatment-v1';
+  const byId = id => document.getElementById(id);
+  const make = (tag, text) => {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const emptyPlan = () => ({ draft: [], published: [] });
+  let plan = emptyPlan();
+  let view = 'doctor';
+
+  function readPlan() {
+    const stored = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return stored ?? emptyPlan();
+  }
+
+  function save(next, message) {
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      byId('message').textContent = 'Не удалось сохранить план в этом браузере.';
+      return;
+    }
+    plan = next;
+    render();
+    byId('message').textContent = message;
+  }
+
+  function stageCard(stage) {
+    const card = make('article');
+    card.className = 'stage';
+    const heading = make('div');
+    heading.className = 'stage-heading';
+    heading.append(make('h3', stage.name));
+    card.append(heading);
+    return { card, heading };
+  }
+
+  function renderDoctor() {
+    const editor = byId('editor');
+    editor.replaceChildren();
+    const hasProcedures = plan.draft.some(stage => stage.procedures.length);
+    const ready = hasProcedures && plan.draft.every(stage => stage.procedures.length);
+    const changes = JSON.stringify(plan.draft) !== JSON.stringify(plan.published);
+    byId('publish').disabled = !ready || !changes;
+    byId('sample').disabled = plan.draft.length > 0;
+    byId('publication').textContent = !plan.published.length ? 'План пока не опубликован.' :
+      changes ? 'У пациента видна опубликованная версия. В черновике есть новые процедуры или этапы.' :
+      'План опубликован. Отметки о выполнении обновляются автоматически.';
+
+    plan.draft.forEach((stage, stageIndex) => {
+      const { card } = stageCard(stage);
+      stage.procedures.forEach((procedure, procedureIndex) => {
+        const row = make('div');
+        row.className = 'procedure';
+        const label = make('label');
+        const checkbox = make('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = procedure.done;
+        checkbox.addEventListener('change', () => {
+          const next = structuredClone(plan);
+          const done = checkbox.checked;
+          next.draft[stageIndex].procedures[procedureIndex].done = done;
+          const published = next.published[stageIndex]?.procedures[procedureIndex];
+          if (published) published.done = done;
+          save(next, published ? 'Отметка обновлена в профиле пациента.' : 'Отметка сохранена в черновике.');
+          editor.querySelectorAll('.stage')[stageIndex].querySelectorAll('input[type=checkbox]')[procedureIndex].focus();
+        });
+        label.append(checkbox, make('strong', procedure.name));
+        row.append(label, make('span', procedure.done ? 'Выполнена' : 'Запланирована'));
+        card.append(row);
+      });
+      const form = make('form');
+      const label = make('label', 'Название процедуры');
+      const name = make('input');
+      name.type = 'text';
+      name.maxLength = 100;
+      name.required = true;
+      label.append(name);
+      form.append(label, make('button', 'Добавить процедуру'));
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const title = name.value.trim();
+        if (!title) return;
+        const next = structuredClone(plan);
+        next.draft[stageIndex].procedures.push({ name: title, done: false });
+        save(next, 'Процедура добавлена.');
+        editor.querySelectorAll('form')[stageIndex].querySelector('input').focus();
+      });
+      card.append(form);
+      editor.append(card);
+    });
+  }
+
+  function renderPatient() {
+    const summary = byId('progress');
+    const timeline = byId('timeline');
+    timeline.replaceChildren();
+    summary.replaceChildren(make('h2', 'Анна Соколова'));
+    if (!plan.published.length) {
+      summary.append(make('p', 'Ваш план появится здесь после публикации врачом.'));
+      return;
+    }
+    const procedures = plan.published.flatMap(stage => stage.procedures);
+    const completed = procedures.filter(procedure => procedure.done).length;
+    const meter = make('progress');
+    meter.max = procedures.length;
+    meter.value = completed;
+    meter.setAttribute('aria-label', 'Прогресс лечения');
+    summary.append(make('p', 'Выполнено процедур: ' + completed + ' из ' + procedures.length), meter);
+    const active = plan.published.findIndex(stage => stage.procedures.some(procedure => !procedure.done));
+    plan.published.forEach((stage, index) => {
+      const { card, heading } = stageCard(stage);
+      const complete = stage.procedures.every(procedure => procedure.done);
+      const current = index === active;
+      if (complete) card.classList.add('complete');
+      if (current) card.classList.add('current');
+      heading.append(make('span', complete ? 'Завершён' : current ? 'Текущий этап' : 'Впереди'));
+      for (const procedure of stage.procedures) {
+        const row = make('div');
+        row.className = 'procedure';
+        row.append(make('strong', procedure.name), make('span', procedure.done ? 'Выполнена' : 'Запланирована'));
+        card.append(row);
+      }
+      timeline.append(card);
+    });
+  }
+
+  function render() {
+    for (const role of ['doctor', 'patient']) {
+      const selected = role === view;
+      byId(role).hidden = !selected;
+      byId(role + '-view').setAttribute('aria-pressed', selected);
+      byId(role + '-view').classList.toggle('secondary', !selected);
+    }
+    if (view === 'doctor') renderDoctor();
+    else renderPatient();
+  }
+
+  for (const role of ['doctor', 'patient']) {
+    byId(role + '-view').addEventListener('click', () => {
+      view = role;
+      byId('message').textContent = '';
+      render();
+    });
+  }
+  byId('stage-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const input = event.currentTarget.elements.name;
+    const name = input.value.trim();
+    if (!name) return;
+    save({ ...plan, draft: [...plan.draft, { name, procedures: [] }] }, 'Этап добавлен.');
+    input.value = '';
+    input.focus();
+  });
+  byId('sample').addEventListener('click', () => {
+    const draft = [
+      { name: 'Диагностика', procedures: [{ name: 'Первичный осмотр', done: false }] },
+      { name: 'Лечение', procedures: [{ name: 'Лечение кариеса', done: false }] },
+      { name: 'Контроль', procedures: [{ name: 'Контрольный осмотр', done: false }] }
+    ];
+    save({ ...plan, draft }, 'Пример добавлен в черновик.');
+  });
+  byId('publish').addEventListener('click', () => {
+    save({ ...plan, published: structuredClone(plan.draft) }, 'План доступен в профиле пациента.');
+  });
+  function load() {
+    try {
+      plan = readPlan();
+      render();
+    } catch {
+      byId('message').textContent = 'Не удалось загрузить сохранённый план.';
+    }
+  }
+  window.addEventListener('storage', event => {
+    if (event.key === key || event.key === null) load();
+  });
+  render();
+  load();
+</script>
+</body>
+</html>
