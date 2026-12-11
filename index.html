@@ -9,6 +9,7 @@
   body { margin: 0; background: #f4f7f5; color: #172f29; font: 16px system-ui, sans-serif }
   header { background: #123b32; color: white; padding: 18px 24px }
   header div, main { max-width: 860px; margin: auto }
+  header div { display: flex; justify-content: space-between; align-items: center; gap: 12px }
   main { padding: 36px 20px 60px }
   h1 { font-size: clamp(30px, 6vw, 46px); margin: 0 }
   h2 { margin: 0 0 10px; font-size: 24px }
@@ -37,10 +38,28 @@
   progress { width: 100%; height: 18px }
   #message { min-height: 1.5em }
   [hidden] { display: none !important }
+  dialog { width: min(460px, calc(100% - 32px)); padding: 24px; color: inherit; border: 1px solid #d6e4dd; border-radius: 16px }
+  dialog::backdrop { background: rgb(18 59 50 / 55%) }
+  dialog form { display: grid; align-items: stretch }
+  dialog .actions { margin: 8px 0 0 }
 </style>
 </head>
 <body>
-<header><div><strong>DentalPay</strong></div></header>
+<header><div><strong>DentalPay</strong><button id="doctor-profile" class="secondary">Профиль врача</button></div></header>
+<dialog id="profile-dialog" aria-labelledby="profile-title">
+  <h2 id="profile-title">Профиль врача</h2>
+  <p class="muted" id="profile-description">Учебный профиль хранится в этом браузере. Для демо можно указать вымышленные данные.</p>
+  <form id="profile-form" aria-describedby="profile-description">
+    <label>Имя и фамилия <input name="doctorName" type="text" maxlength="80" required></label>
+    <label>Специализация <input name="specialty" type="text" maxlength="80"></label>
+    <label>Клиника <input name="clinic" type="text" maxlength="100"></label>
+    <div class="actions">
+      <button id="profile-save">Создать профиль</button>
+      <button type="button" class="secondary" id="profile-cancel">Отмена</button>
+    </div>
+    <p id="profile-message" role="status" hidden></p>
+  </form>
+</dialog>
 <main>
   <h1>План лечения</h1>
   <p class="muted">Демо для вымышленного пациента — Анна Соколова.</p>
@@ -55,6 +74,7 @@
   <div id="doctor">
     <section>
       <h2>План Анны Соколовой</h2>
+      <p class="muted" id="profile-summary" hidden></p>
       <p class="muted">Добавьте этапы и процедуры. Опубликуйте план, чтобы пациент мог его увидеть.</p>
       <form id="stage-form">
         <label>Название этапа <input name="name" type="text" maxlength="80" placeholder="Например, диагностика" required></label>
@@ -77,6 +97,7 @@
 <script>
   const key = 'dentalpay-treatment-v1';
   const plansKey = 'dentalpay-treatment-plans-v1';
+  const profileKey = 'dentalpay-doctor-profile-v1';
   const byId = id => document.getElementById(id);
   const make = (tag, text) => {
     const node = document.createElement(tag);
@@ -88,6 +109,53 @@
   let plans = [plan];
   let selectedPlan = 0;
   let view = 'doctor';
+  let doctorProfile = null;
+  const profileFields = ['doctorName', 'specialty', 'clinic'];
+  const profileForm = byId('profile-form');
+  const profileDialog = byId('profile-dialog');
+
+  function renderProfile() {
+    byId('doctor-profile').hidden = view === 'patient';
+    const summary = byId('profile-summary');
+    summary.hidden = !doctorProfile;
+    summary.textContent = doctorProfile
+      ? 'Врач: ' + profileFields.map(field => doctorProfile[field]).filter(Boolean).join(' · ')
+      : '';
+  }
+
+  byId('doctor-profile').addEventListener('click', () => {
+    for (const field of profileFields) {
+      profileForm.elements[field].value = doctorProfile?.[field] ?? '';
+    }
+    byId('profile-title').textContent = doctorProfile ? 'Профиль врача' : 'Создать профиль врача';
+    byId('profile-save').textContent = doctorProfile ? 'Сохранить изменения' : 'Создать профиль';
+    byId('profile-message').hidden = true;
+    profileDialog.showModal();
+  });
+  byId('profile-cancel').addEventListener('click', () => profileDialog.close());
+  profileForm.elements.doctorName.addEventListener('input', event => event.currentTarget.setCustomValidity(''));
+  profileForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const profile = Object.fromEntries(profileFields.map(field => [field, profileForm.elements[field].value.trim()]));
+    if (!profile.doctorName) {
+      const input = profileForm.elements.doctorName;
+      input.setCustomValidity('Укажите имя и фамилию.');
+      input.reportValidity();
+      return;
+    }
+    try {
+      localStorage.setItem(profileKey, JSON.stringify(profile));
+    } catch {
+      const message = byId('profile-message');
+      message.textContent = 'Не удалось сохранить профиль в браузере.';
+      message.hidden = false;
+      return;
+    }
+    doctorProfile = profile;
+    renderProfile();
+    profileDialog.close();
+    byId('message').textContent = 'Профиль врача сохранён.';
+  });
 
   function save(next, message) {
     const updated = plans.slice();
@@ -205,6 +273,7 @@
   }
 
   function render() {
+    renderProfile();
     const choice = byId('plan-choice');
     choice.replaceChildren(...plans.map((_, index) => {
       const option = make('option', 'План №' + (index + 1));
@@ -273,9 +342,19 @@
       byId('message').textContent = 'Не удалось загрузить сохранённый план.';
     }
   }
+  function loadProfile() {
+    try {
+      doctorProfile = JSON.parse(localStorage.getItem(profileKey) ?? 'null');
+    } catch {
+      doctorProfile = null;
+    }
+    renderProfile();
+  }
   window.addEventListener('storage', event => {
     if (event.key === plansKey || event.key === null) load();
+    if (event.key === profileKey || event.key === null) loadProfile();
   });
+  loadProfile();
   render();
   load();
 </script>
