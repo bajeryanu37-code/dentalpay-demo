@@ -140,16 +140,19 @@
       <h2>План Анны Соколовой</h2>
       <p class="muted" id="profile-summary" hidden></p>
       <p class="muted">Добавьте услуги из каталога и опубликуйте план, чтобы пациент мог его увидеть.</p>
-      <form id="stage-form">
-        <label>Название этапа <input name="name" type="text" maxlength="80" placeholder="Например, диагностика" required></label>
-        <button>Добавить этап</button>
-      </form>
       <div class="actions">
         <button id="sample" class="secondary">Заполнить примером</button>
         <button id="publish">Опубликовать для пациента</button>
+        <button id="archive-plan" class="secondary">В архив</button>
       </div>
       <p id="publication" class="muted"></p>
       <p id="plan-estimate" hidden></p>
+    </section>
+    <section id="completion" hidden>
+      <h2>Отметить выполнение</h2>
+      <p class="muted">Отметьте процедуры ниже и подтвердите. Пациент увидит обновлённый план.</p>
+      <button id="complete-selected" disabled>Выполнить выбранные</button>
+      <span class="muted" id="completion-count" role="status"></span>
     </section>
     <div id="editor"></div>
   </div>
@@ -157,7 +160,7 @@
     <section id="progress"></section>
     <div id="timeline"></div>
   </div>
-  <p id="message" role="status"></p>
+  <p id="message" role="status" tabindex="-1"></p>
 </main>
 <script>
   const key = 'dentalpay-treatment-v1';
@@ -457,55 +460,82 @@
     const hasProcedures = plan.draft.some(stage => stage.procedures.length);
     const ready = hasProcedures && plan.draft.every(stage => stage.procedures.length);
     const changes = JSON.stringify(plan.draft) !== JSON.stringify(plan.published);
-    byId('publish').disabled = !ready || !changes;
-    byId('sample').disabled = plan.draft.length > 0;
+    byId('publish').disabled = !ready || !changes || Boolean(plan.archived);
+    byId('sample').disabled = plan.draft.length > 0 || Boolean(plan.archived);
+    const archive = byId('archive-plan');
+    archive.disabled = !plan.draft.length && !plan.published.length;
+    archive.textContent = plan.archived ? 'Вернуть из архива' : 'В архив';
     const procedures = plan.draft.flatMap(stage => stage.procedures);
     const priced = procedures.filter(procedure => Number.isFinite(procedure.price));
     const estimate = byId('plan-estimate');
     estimate.hidden = !priced.length;
     estimate.textContent = 'Итого по смете: ' + rubles.format(priceTotal(priced))
       + (priced.length < procedures.length ? ' · позиции без цены не включены' : '');
-    byId('publication').textContent = !plan.published.length ? 'План пока не опубликован.' :
+    byId('publication').textContent = plan.archived ? 'План в архиве.' : !plan.published.length ? 'План пока не опубликован.' :
       changes ? 'У пациента видна опубликованная версия. В черновике есть новые процедуры или этапы.' :
-      'План опубликован. Отметки о выполнении обновляются автоматически.';
+      'План опубликован и доступен пациенту.';
 
     plan.draft.forEach((stage, stageIndex) => {
       const { card } = stageCard(stage);
       stage.procedures.forEach((procedure, procedureIndex) => {
         const row = make('div');
         row.className = 'procedure';
-        const label = make('label');
-        const checkbox = make('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = procedure.done;
-        checkbox.addEventListener('change', () => {
-          const next = structuredClone(plan);
-          const done = checkbox.checked;
-          next.draft[stageIndex].procedures[procedureIndex].done = done;
-          const published = next.published[stageIndex]?.procedures[procedureIndex];
-          if (published) published.done = done;
-          save(next, published ? 'Отметка обновлена в профиле пациента.' : 'Отметка сохранена в черновике.');
-          editor.querySelectorAll('.stage')[stageIndex].querySelectorAll('input[type=checkbox]')[procedureIndex].focus();
-        });
-        label.append(checkbox, make('strong', procedureTitle(procedure)));
-        const status = procedure.done ? 'Выполнена' : 'Запланирована';
-        row.append(label, make('span', Number.isFinite(procedure.price) ? rubles.format(procedure.price) + ' · ' + status : status));
+        const title = make('strong', procedureTitle(procedure));
+        const published = plan.published[stageIndex]?.procedures[procedureIndex];
+        if (!plan.archived && published && !published.done) {
+          const label = make('label');
+          const checkbox = make('input');
+          checkbox.type = 'checkbox';
+          checkbox.dataset.stage = stageIndex;
+          checkbox.dataset.procedure = procedureIndex;
+          label.append(checkbox, title);
+          row.append(label);
+        } else {
+          row.append(title);
+        }
+        const status = procedure.done ? 'Выполнена' : published ? 'Запланирована' : 'В черновике';
+        row.append(make('span', Number.isFinite(procedure.price) ? rubles.format(procedure.price) + ' · ' + status : status));
         card.append(row);
       });
       const add = make('button', 'Добавить услуги');
       add.className = 'secondary';
+      add.hidden = Boolean(plan.archived);
       add.addEventListener('click', () => openEstimate(stageIndex));
       card.append(add);
       editor.append(card);
     });
+    byId('completion').hidden = Boolean(plan.archived) || !plan.published.length;
+    updateCompletionSelection();
   }
+
+  const selectedProcedures = () => [...byId('editor').querySelectorAll('input[data-procedure]:checked')];
+
+  function updateCompletionSelection() {
+    const count = selectedProcedures().length;
+    byId('complete-selected').disabled = !count;
+    byId('completion-count').textContent = count ? 'Выбрано: ' + count : '';
+  }
+
+  byId('editor').addEventListener('change', updateCompletionSelection);
+  byId('complete-selected').addEventListener('click', () => {
+    const selection = selectedProcedures();
+    if (!selection.length || plan.archived) return;
+    const next = structuredClone(plan);
+    for (const { dataset: { stage, procedure } } of selection) {
+      next.draft[stage].procedures[procedure].done = true;
+      next.published[stage].procedures[procedure].done = true;
+    }
+    if (save(next, 'Пациент видит отметки о выполнении. Обновлено процедур: ' + selection.length)) {
+      byId('message').focus();
+    }
+  });
 
   function renderPatient() {
     const summary = byId('progress');
     const timeline = byId('timeline');
     timeline.replaceChildren();
     summary.replaceChildren(make('h2', 'Анна Соколова'));
-    if (!plan.published.length) {
+    if (plan.archived || !plan.published.length) {
       summary.append(make('p', 'Ваш план появится здесь после публикации врачом.'));
       return;
     }
@@ -537,11 +567,19 @@
   function render() {
     renderProfile();
     const choice = byId('plan-choice');
-    choice.replaceChildren(...plans.map((_, index) => {
-      const option = make('option', 'План №' + (index + 1));
+    const options = plans.flatMap((item, index) => {
+      if (view === 'patient' && (item.archived || !item.published.length)) return [];
+      const state = item.archived ? 'Архив' : item.published.length ? 'Опубликован' : 'Черновик';
+      const option = make('option', 'План №' + (index + 1) + (view === 'doctor' ? ' · ' + state : ''));
       option.value = index;
       return option;
-    }));
+    });
+    choice.replaceChildren(...options);
+    if (view === 'patient' && options.length && !options.some(option => Number(option.value) === selectedPlan)) {
+      selectedPlan = Number(options[0].value);
+      plan = plans[selectedPlan];
+    }
+    choice.disabled = !options.length;
     choice.value = selectedPlan;
     byId('new-plan').hidden = view === 'patient';
     for (const role of ['doctor', 'patient']) {
@@ -568,14 +606,9 @@
       render();
     });
   }
-  byId('stage-form').addEventListener('submit', event => {
-    event.preventDefault();
-    const input = event.currentTarget.elements.name;
-    const name = input.value.trim();
-    if (!name) return;
-    save({ ...plan, draft: [...plan.draft, { name, procedures: [] }] }, 'Этап добавлен.');
-    input.value = '';
-    input.focus();
+  byId('archive-plan').addEventListener('click', () => {
+    const archived = !plan.archived;
+    save({ ...plan, archived }, archived ? 'План перенесён в архив.' : 'План возвращён из архива.');
   });
   byId('sample').addEventListener('click', () => {
     const draft = [
