@@ -38,6 +38,10 @@
   progress { width: 100%; height: 18px }
   #message { min-height: 1.5em }
   [hidden] { display: none !important }
+  .account { max-width: 550px }
+  .account form { display: grid; align-items: stretch }
+  .account input { width: 100%; padding: 9px 10px; border: 1px solid #9db5aa; border-radius: 8px }
+  .account form label { display: grid }
   dialog { width: min(460px, calc(100% - 32px)); padding: 24px; color: inherit; border: 1px solid #d6e4dd; border-radius: 16px }
   dialog::backdrop { background: rgb(18 59 50 / 55%) }
   dialog form { display: grid; align-items: stretch }
@@ -126,8 +130,8 @@
 </dialog>
 <main>
   <h1>План лечения</h1>
-  <p class="muted">Демо для вымышленного пациента — Анна Соколова.</p>
-  <div class="actions">
+  <p class="muted" id="demo-caption">Демо с вымышленными аккаунтами. Используйте тестовые данные и отдельный тестовый пароль.</p>
+  <div class="actions" id="plan-actions">
     <label>План <select id="plan-choice"></select></label>
     <button id="new-plan">Создать план лечения</button>
   </div>
@@ -136,10 +140,22 @@
     <button id="patient-view" aria-pressed="false" class="secondary">Профиль пациента</button>
   </nav>
   <div id="doctor">
+    <section id="patient-directory" hidden>
+      <h2>Пациенты</h2>
+      <form id="patient-search">
+        <label>Поиск пациентов <input name="query" type="text" minlength="3" maxlength="254" placeholder="ID, ФИО или электронная почта" required></label>
+        <button>Найти</button>
+      </form>
+      <ul class="estimate-lines" id="patient-search-results"></ul>
+      <button type="button" class="secondary" id="doctor-refresh">Обновить статус приглашений</button>
+      <p class="muted" id="directory-status" role="status"></p>
+      <ul class="estimate-lines" id="doctor-links"></ul>
+    </section>
     <section>
-      <h2>План Анны Соколовой</h2>
+      <h2 id="doctor-plan-title">План Анны Соколовой</h2>
       <p class="muted" id="profile-summary" hidden></p>
       <p class="muted">Добавьте услуги из каталога и опубликуйте план, чтобы пациент мог его увидеть.</p>
+      <label id="recipient-label" hidden>Пациент для отправки <select id="plan-recipient"></select></label>
       <div class="actions">
         <button id="sample" class="secondary">Заполнить примером</button>
         <button id="publish">Опубликовать для пациента</button>
@@ -156,22 +172,397 @@
     </section>
     <div id="editor"></div>
   </div>
+    <section class="account" id="patient-account" hidden>
+      <h2 id="account-title">Аккаунт пациента</h2>
+      <div class="actions" id="demo-account-actions" hidden>
+        <button type="button" class="secondary" id="demo-doctor">Открыть демо-врача</button>
+        <button type="button" class="secondary" id="demo-patient">Открыть демо-пациента</button>
+      </div>
+      <div id="account-access" hidden>
+        <div class="actions" aria-label="Доступ к аккаунту">
+          <button type="button" id="show-registration" aria-pressed="true">Регистрация</button>
+          <button type="button" id="show-login" class="secondary" aria-pressed="false">Вход</button>
+        </div>
+        <form id="patient-registration">
+          <label>Фамилия <input name="lastName" type="text" autocomplete="family-name" maxlength="80" required></label>
+          <label>Имя <input name="firstName" type="text" autocomplete="given-name" maxlength="80" required></label>
+          <label>Отчество (необязательно) <input name="middleName" type="text" autocomplete="additional-name" maxlength="80"></label>
+          <label>Электронная почта <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+          <label>Пароль <input name="password" type="password" autocomplete="new-password" minlength="15" maxlength="128" aria-describedby="password-hint" required></label>
+          <small id="password-hint" class="muted">Минимум 15 символов.</small>
+          <label id="doctor-code-label" hidden>Код настройки врача <input name="doctorCode" type="password" autocomplete="off" disabled></label>
+          <button>Зарегистрироваться</button>
+        </form>
+        <form id="patient-login" hidden>
+          <label>Электронная почта <input name="email" type="email" autocomplete="username" maxlength="254" required></label>
+          <label>Пароль <input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+          <button>Войти</button>
+        </form>
+      </div>
+      <div id="account-signed-in" hidden>
+        <h3 id="patient-name"></h3>
+        <p id="patient-email" class="muted"></p>
+        <p id="patient-id"></p>
+        <button type="button" id="patient-logout" class="secondary">Выйти из профиля</button>
+      </div>
+      <p id="account-status" role="status"></p>
+    </section>
   <div id="patient" hidden>
-    <section id="progress"></section>
-    <div id="timeline"></div>
+    <section id="patient-care" hidden>
+      <h2>Приглашения и планы лечения</h2>
+      <button id="patient-refresh" class="secondary">Обновить</button>
+      <p id="patient-care-status" role="status"></p>
+      <ul class="estimate-lines" id="patient-invitations"></ul>
+      <div id="patient-plans"></div>
+    </section>
   </div>
   <p id="message" role="status" tabindex="-1"></p>
 </main>
 <script>
+  // The static demo uses fictional accounts in this browser. The local app uses the server API.
+  const demoMode = location.protocol !== 'http:' || location.hostname !== '127.0.0.1';
+  const sampleDoctor = { id: 'DP-DEMO-DOCTOR', role: 'doctor', lastName: 'Кузнецова', firstName: 'Мария', middleName: 'Олеговна', email: 'doctor@example.invalid' };
+  const samplePatient = { id: 'DP-DEMO-PATIENT', role: 'patient', lastName: 'Соколова', firstName: 'Анна', middleName: 'Ивановна', email: 'patient@example.invalid' };
+  const demoDataKey = 'dentalpay-demo-accounts-v1';
+  const demoSessionKey = 'dentalpay-demo-session-v1';
+  const demoName = profile => [profile.lastName, profile.firstName, profile.middleName].filter(Boolean).join(' ');
+  const demoNormalize = value => String(value).normalize('NFKC').toLocaleLowerCase('ru').replaceAll('ё', 'е').trim();
+
+  async function demoPassword(password, salt) {
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: encoder.encode(salt), iterations: 600_000 }, key, 256);
+    return Array.from(new Uint8Array(bits), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function demoApi(path, body) {
+    const state = JSON.parse(localStorage.getItem(demoDataKey) ?? 'null') ?? {
+      accounts: [{ profile: sampleDoctor }, { profile: samplePatient }],
+      links: [],
+      plans: []
+    };
+    const currentId = localStorage.getItem(demoSessionKey) ?? sampleDoctor.id;
+    const actor = state.accounts.find(account => account.profile.id === currentId)?.profile;
+    const persist = () => localStorage.setItem(demoDataKey, JSON.stringify(state));
+    const ok = data => ({ ok: true, data });
+    const fail = error => ({ ok: false, data: { error } });
+    const enter = profile => {
+      localStorage.setItem(demoSessionKey, profile.id);
+      return ok({ patient: profile });
+    };
+    if (path === 'session') return ok({ patient: actor ?? null });
+    if (path === 'demo-account') return enter(body.role === 'doctor' ? sampleDoctor : samplePatient);
+    if (path === 'logout') {
+      localStorage.setItem(demoSessionKey, '');
+      return ok({ patient: null });
+    }
+    if (path === 'register' || path === 'login') {
+      const email = body.email.trim().toLowerCase();
+      const account = state.accounts.find(item => item.profile.email === email);
+      if (path === 'login') {
+        if (!account?.hash || await demoPassword(body.password, account.salt) !== account.hash) return fail('Проверьте почту и тестовый пароль.');
+        return enter(account.profile);
+      }
+      const lastName = body.lastName.trim();
+      const firstName = body.firstName.trim();
+      const middleName = body.middleName.trim();
+      if (account) return fail('Аккаунт с такой почтой уже есть в демо.');
+      if (!lastName || !firstName || body.password.length < 15) return fail('Укажите фамилию, имя и пароль от 15 символов.');
+      const profile = { id: 'DP-' + crypto.randomUUID().slice(0, 8).toUpperCase(), role: body.role, lastName, firstName, middleName, email };
+      const salt = crypto.randomUUID();
+      state.accounts.push({ profile, salt, hash: await demoPassword(body.password, salt) });
+      persist();
+      return enter(profile);
+    }
+    if (!actor) return fail('Войдите в аккаунт.');
+    const clinician = actor.role === 'doctor';
+    const actorLinks = state.links.filter(link => clinician ? link.doctorId === actor.id : link.patientId === actor.id);
+    const lookup = id => state.accounts.find(account => account.profile.id === id)?.profile;
+    if (path === 'care') {
+      const links = actorLinks.filter(link => clinician || link.status !== 'declined').map(link => {
+        const counterpart = lookup(clinician ? link.patientId : link.doctorId);
+        return { id: counterpart.id, name: demoName(counterpart), status: link.status };
+      });
+      const plans = clinician ? [] : state.plans.filter(item => item.patientId === actor.id && !item.archived)
+        .map(item => ({ id: item.planKey, stages: item.stages, doctor: demoName(lookup(item.doctorId)) }));
+      return ok({ links, plans });
+    }
+    if (path === 'care/respond') {
+      const link = actorLinks.find(item => item.doctorId === body.doctorId && item.status === 'pending');
+      if (clinician || !link) return fail('Приглашение уже обработано или не найдено.');
+      link.status = body.accept ? 'accepted' : 'declined';
+      persist();
+      return ok({});
+    }
+    if (!clinician) return fail('Эта операция доступна врачу.');
+    if (path === 'care/search') {
+      const query = demoNormalize(body.query);
+      if (query.length < 3) return fail('Введите не менее трёх символов.');
+      const exact = query.includes('@') || query.startsWith('dp-');
+      const patients = state.accounts.map(account => account.profile).filter(profile => {
+        if (profile.role !== 'patient') return false;
+        if (exact) return query === profile.email || query === demoNormalize(profile.id);
+        const name = demoNormalize(demoName(profile));
+        return query.split(/\s+/).every(term => name.includes(term));
+      }).slice(0, 12).map(profile => ({
+        id: profile.id, name: demoName(profile), email: query === profile.email ? profile.email : undefined,
+        status: actorLinks.find(link => link.patientId === profile.id)?.status
+      }));
+      return ok({ patients });
+    }
+    const patient = lookup(body.patientId);
+    if (patient?.role !== 'patient') return fail('Пациент не найден.');
+    const link = actorLinks.find(item => item.patientId === patient.id);
+    if (path === 'care/invite') {
+      if (!link) state.links.push({ doctorId: actor.id, patientId: patient.id, status: 'pending' });
+      else if (link.status === 'declined') link.status = 'pending';
+      persist();
+      return ok({});
+    }
+    if (link?.status !== 'accepted') return fail('Пациент ещё не принял приглашение.');
+    const plan = state.plans.find(item => item.doctorId === actor.id && item.planKey === body.planKey);
+    if (plan && plan.patientId !== patient.id) return fail('План уже отправлен другому пациенту.');
+    if (path === 'care/archive' && plan) plan.archived = body.archived;
+    else if (path === 'care/plan' && plan) plan.stages = body.stages;
+    else if (path === 'care/plan') state.plans.push({ ...body, doctorId: actor.id });
+    else return fail('План не найден.');
+    persist();
+    return ok({});
+  }
+
+  async function requestApi(path, data) {
+    if (demoMode) return demoApi(path, data);
+    const options = data === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+    };
+    const response = await fetch('/api/' + path, options);
+    return { ok: response.ok, data: await response.json() };
+  }
+
   const key = 'dentalpay-treatment-v1';
   const plansKey = 'dentalpay-treatment-plans-v1';
   const profileKey = 'dentalpay-doctor-profile-v1';
   const byId = id => document.getElementById(id);
+  let patientAccount = null;
+  const activePlansKey = () => demoMode && patientAccount?.role === 'doctor' && patientAccount.id !== sampleDoctor.id
+    ? plansKey + ':' + patientAccount.id : plansKey;
+  let accountReady = false;
+  let accountBusy = false;
+  let registrationMode = true;
+  let careData = { links: [], plans: [] };
+  let directoryResults = [];
+  let recipient = '';
+  let planSync = false;
+  let careRefreshVersion = 0;
+
+  function renderAccount() {
+    byId('account-title').textContent = patientAccount?.role === 'doctor' || (!patientAccount && view === 'doctor')
+      ? 'Аккаунт врача' : 'Аккаунт пациента';
+    const doctorSetup = !demoMode && view === 'doctor';
+    byId('demo-account-actions').hidden = !demoMode;
+    byId('doctor-code-label').hidden = !doctorSetup;
+    byId('doctor-code-label').querySelector('input').disabled = !doctorSetup;
+    byId('doctor-code-label').querySelector('input').required = doctorSetup;
+    byId('account-access').hidden = !accountReady || Boolean(patientAccount);
+    byId('account-signed-in').hidden = !patientAccount;
+    byId('patient-registration').hidden = !registrationMode;
+    byId('patient-login').hidden = registrationMode;
+    for (const [id, active] of [['show-registration', registrationMode], ['show-login', !registrationMode]]) {
+      byId(id).setAttribute('aria-pressed', active);
+      byId(id).classList.toggle('secondary', !active);
+    }
+    if (patientAccount) {
+      byId('patient-name').textContent = [patientAccount.lastName, patientAccount.firstName, patientAccount.middleName].filter(Boolean).join(' ');
+      byId('patient-email').textContent = patientAccount.email;
+      byId('patient-id').textContent = patientAccount.role === 'patient' ? 'Ваш ID: ' + patientAccount.id : '';
+    }
+  }
+
+  for (const [id, mode] of [['show-registration', true], ['show-login', false]]) {
+    byId(id).addEventListener('click', () => {
+      if (accountBusy) return;
+      registrationMode = mode;
+      byId('account-status').textContent = '';
+      renderAccount();
+    });
+  }
+
+  async function accountCall(action, data = undefined, success = '') {
+    if (accountBusy) return false;
+    accountBusy = true;
+    const buttons = byId('patient-account').querySelectorAll('button');
+    for (const button of buttons) button.disabled = true;
+    const status = byId('account-status');
+    status.textContent = 'Подождите…';
+    try {
+      const { ok, data: result } = await requestApi(action, data);
+      if (!ok) {
+        status.textContent = result.error ?? 'Не удалось выполнить запрос.';
+        return false;
+      }
+      patientAccount = result.patient;
+      accountReady = true;
+      if (action === 'logout') registrationMode = false;
+      if (patientAccount) view = patientAccount.role;
+      careData = { links: [], plans: [] };
+      directoryResults = [];
+      recipient = '';
+      byId('patient-search').reset();
+      byId('directory-status').textContent = '';
+      byId('patient-care-status').textContent = '';
+      status.textContent = success;
+      load();
+      if (patientAccount) await refreshCare(patientAccount.role === 'doctor' ? 'directory-status' : 'patient-care-status');
+      return true;
+    } catch {
+      status.textContent = 'Сервер аккаунтов недоступен. Попробуйте открыть раздел ещё раз.';
+      return false;
+    } finally {
+      accountBusy = false;
+      for (const button of buttons) button.disabled = false;
+    }
+  }
+
+  for (const [id, action, success] of [
+    ['patient-registration', 'register', 'Аккаунт создан. Вы вошли в профиль.'],
+    ['patient-login', 'login', 'Вы вошли в профиль.']
+  ]) {
+    byId(id).addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const fields = Object.fromEntries(new FormData(form));
+      if (action === 'register') fields.role = view;
+      if (await accountCall(action, fields, success)) form.reset();
+    });
+  }
+  byId('patient-logout').addEventListener('click', () => accountCall('logout', {}, 'Вы вышли из аккаунта.'));
+  for (const role of ['doctor', 'patient']) {
+    byId('demo-' + role).addEventListener('click', () => accountCall('demo-account', { role }));
+  }
   const make = (tag, text) => {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
     return node;
   };
+
+  async function careRequest(action, body, statusId) {
+    const status = byId(statusId);
+    try {
+      const { ok, data: result } = await requestApi('care' + action, body);
+      if (!ok) {
+        status.textContent = result.error;
+        return null;
+      }
+      return result;
+    } catch {
+      status.textContent = 'Не удалось связаться с сервером.';
+      return null;
+    }
+  }
+
+  async function refreshCare(statusId) {
+    const accountId = patientAccount?.id;
+    if (!accountId) return false;
+    const version = ++careRefreshVersion;
+    const result = await careRequest('', undefined, statusId);
+    if (!result || patientAccount?.id !== accountId || version !== careRefreshVersion) return false;
+    careData = result;
+    if (view === 'doctor' && patientAccount.role === 'doctor') renderDirectory();
+    if (view === 'patient' && patientAccount.role === 'patient') renderPatientCare();
+    return true;
+  }
+
+  function renderDirectory() {
+    const labels = { accepted: 'Подключён', pending: 'Приглашение отправлено', declined: 'Приглашение отклонено' };
+    const links = careData.links ?? [];
+    byId('doctor-links').replaceChildren(...links.map(link => {
+      const row = make('li');
+      row.append(make('strong', link.name), make('span', labels[link.status]));
+      return row;
+    }));
+    byId('patient-search-results').replaceChildren(...directoryResults.map(patient => {
+      const row = make('li');
+      const status = links.find(link => link.id === patient.id)?.status ?? patient.status;
+      const invite = make('button', status === 'accepted' ? 'Подключён' : status === 'pending' ? 'Приглашение отправлено' : 'Отправить приглашение');
+      invite.disabled = status === 'accepted' || status === 'pending';
+      invite.addEventListener('click', async () => {
+        invite.disabled = true;
+        const result = await careRequest('/invite', { patientId: patient.id }, 'directory-status');
+        if (!result) {
+          invite.disabled = false;
+          return;
+        }
+        byId('directory-status').textContent = 'Приглашение появилось в профиле пациента.';
+        await refreshCare('directory-status');
+      });
+      row.append(make('strong', patient.name), make('span', patient.id + (patient.email ? ' · ' + patient.email : '')), invite);
+      return row;
+    }));
+    renderRecipient();
+  }
+
+  byId('patient-search').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button');
+    button.disabled = true;
+    const accountId = patientAccount?.id;
+    const results = await careRequest('/search', { query: form.elements.query.value.trim() }, 'directory-status');
+    button.disabled = false;
+    if (!results || patientAccount?.id !== accountId) return;
+    directoryResults = results.patients;
+    byId('directory-status').textContent = directoryResults.length ? 'Найдено: ' + directoryResults.length : 'Пациенты не найдены.';
+    renderDirectory();
+  });
+  byId('doctor-refresh').addEventListener('click', async () => {
+    if (await refreshCare('directory-status')) byId('directory-status').textContent = 'Статусы обновлены.';
+  });
+  byId('patient-refresh').addEventListener('click', async () => {
+    if (await refreshCare('patient-care-status')) byId('patient-care-status').textContent = 'Список обновлён.';
+  });
+
+  function renderPatientCare() {
+    const invitations = careData.links.filter(link => link.status === 'pending');
+    byId('patient-invitations').replaceChildren(...invitations.map(link => {
+      const row = make('li');
+      const controls = make('div');
+      controls.className = 'line-actions';
+      for (const [label, accept] of [['Принять приглашение', true], ['Отклонить', false]]) {
+        const button = make('button', label);
+        button.classList.toggle('secondary', !accept);
+        button.addEventListener('click', async () => {
+          for (const control of controls.children) control.disabled = true;
+          const result = await careRequest('/respond', { doctorId: link.id, accept }, 'patient-care-status');
+          if (result) {
+            byId('patient-care-status').textContent = accept ? 'Врач подключён к вашему профилю.' : 'Приглашение отклонено.';
+            await refreshCare('patient-care-status');
+          } else {
+            for (const control of controls.children) control.disabled = false;
+          }
+        });
+        controls.append(button);
+      }
+      row.append(make('strong', 'Приглашение от врача ' + link.name), controls);
+      return row;
+    }));
+    const container = byId('patient-plans');
+    container.replaceChildren();
+    const sentPlans = careData.plans ?? [];
+    const savedExamples = demoMode && patientAccount?.id === samplePatient.id ? plans
+      .filter(item => item.published.length && !item.remoteKey && !item.archived)
+      .map(item => ({ doctor: demoName(sampleDoctor), stages: item.published, example: true })) : [];
+    if (!sentPlans.length && !savedExamples.length) {
+      container.append(make('p', 'Опубликованных планов пока нет.'));
+      return;
+    }
+    for (const item of [...sentPlans, ...savedExamples]) {
+      const summary = make('section');
+      const timeline = make('div');
+      summary.append(make('h3', (item.example ? 'Пример плана · ' : 'План лечения · ') + item.doctor));
+      renderTreatment(item.stages, summary, timeline);
+      container.append(summary, timeline);
+    }
+  }
   const emptyPlan = () => ({ draft: [], published: [] });
   let plan = emptyPlan();
   let plans = [plan];
@@ -386,7 +777,7 @@
   });
 
   function renderProfile() {
-    byId('doctor-profile').hidden = view === 'patient';
+    byId('doctor-profile').hidden = view === 'patient' || patientAccount?.role !== 'doctor';
     const summary = byId('profile-summary');
     summary.hidden = !doctorProfile;
     summary.textContent = doctorProfile
@@ -432,7 +823,7 @@
     const updated = plans.slice();
     updated[selectedPlan] = next;
     try {
-      localStorage.setItem(plansKey, JSON.stringify(updated));
+      localStorage.setItem(activePlansKey(), JSON.stringify(updated));
     } catch {
       byId('message').textContent = 'Не удалось сохранить план в этом браузере.';
       return false;
@@ -460,10 +851,11 @@
     const hasProcedures = plan.draft.some(stage => stage.procedures.length);
     const ready = hasProcedures && plan.draft.every(stage => stage.procedures.length);
     const changes = JSON.stringify(plan.draft) !== JSON.stringify(plan.published);
-    byId('publish').disabled = !ready || !changes || Boolean(plan.archived);
+    byId('publish').disabled = planSync || !ready || (!changes && Boolean(plan.remoteKey)) || Boolean(plan.archived);
+    byId('publish').textContent = plan.remoteKey ? 'Обновить план пациента' : 'Отправить пациенту';
     byId('sample').disabled = plan.draft.length > 0 || Boolean(plan.archived);
     const archive = byId('archive-plan');
-    archive.disabled = !plan.draft.length && !plan.published.length;
+    archive.disabled = planSync || (!plan.draft.length && !plan.published.length);
     archive.textContent = plan.archived ? 'Вернуть из архива' : 'В архив';
     const procedures = plan.draft.flatMap(stage => stage.procedures);
     const priced = procedures.filter(procedure => Number.isFinite(procedure.price));
@@ -471,7 +863,7 @@
     estimate.hidden = !priced.length;
     estimate.textContent = 'Итого по смете: ' + rubles.format(priceTotal(priced))
       + (priced.length < procedures.length ? ' · позиции без цены не включены' : '');
-    byId('publication').textContent = plan.archived ? 'План в архиве.' : !plan.published.length ? 'План пока не опубликован.' :
+    byId('publication').textContent = plan.archived ? 'План в архиве.' : !plan.remoteKey ? 'План пока не отправлен пациенту.' :
       changes ? 'У пациента видна опубликованная версия. В черновике есть новые процедуры или этапы.' :
       'План опубликован и доступен пациенту.';
 
@@ -481,7 +873,7 @@
         const row = make('div');
         row.className = 'procedure';
         const title = make('strong', procedureTitle(procedure));
-        const published = plan.published[stageIndex]?.procedures[procedureIndex];
+        const published = plan.remoteKey && plan.published[stageIndex]?.procedures[procedureIndex];
         if (!plan.archived && published && !published.done) {
           const label = make('label');
           const checkbox = make('input');
@@ -504,20 +896,67 @@
       card.append(add);
       editor.append(card);
     });
-    byId('completion').hidden = Boolean(plan.archived) || !plan.published.length;
+    byId('completion').hidden = Boolean(plan.archived) || !plan.published.length || !plan.remoteKey;
     updateCompletionSelection();
+    renderRecipient();
+  }
+
+  function renderRecipient() {
+    byId('recipient-label').hidden = false;
+    const select = byId('plan-recipient');
+    const placeholder = make('option', 'Выберите подключённого пациента');
+    placeholder.value = '';
+    const accepted = (careData.links ?? []).filter(link => link.status === 'accepted');
+    select.replaceChildren(placeholder, ...accepted.map(link => {
+      const option = make('option', link.name + ' · ' + link.id);
+      option.value = link.id;
+      return option;
+    }));
+    select.value = plan.recipientId ?? recipient;
+    select.disabled = Boolean(plan.recipientId) || !accepted.length || plan.archived || planSync;
+    byId('doctor-plan-title').textContent = plan.recipientName ? 'План лечения · ' + plan.recipientName : 'План лечения';
+    const sent = Boolean(plan.remoteKey);
+    if (!sent && !select.value) byId('publish').disabled = true;
+    else {
+      const ready = plan.draft.length > 0 && plan.draft.every(stage => stage.procedures.length);
+      byId('publish').disabled = planSync || !ready || plan.archived || (sent && JSON.stringify(plan.draft) === JSON.stringify(plan.published));
+    }
+  }
+
+  byId('plan-recipient').addEventListener('change', event => {
+    recipient = event.currentTarget.value;
+    renderRecipient();
+  });
+
+  async function syncPlan(next, message, operation = '/plan') {
+    if (planSync) return false;
+    if (next.remoteKey) {
+      planSync = true;
+      render();
+      byId('message').textContent = 'Сохраняем изменения…';
+      const payload = { patientId: next.recipientId, planKey: next.remoteKey };
+      if (operation === '/archive') payload.archived = next.archived;
+      else payload.stages = next.published;
+      const result = await careRequest(operation, payload, 'message');
+      planSync = false;
+      if (!result) {
+        render();
+        return false;
+      }
+    }
+    return save(next, message);
   }
 
   const selectedProcedures = () => [...byId('editor').querySelectorAll('input[data-procedure]:checked')];
 
   function updateCompletionSelection() {
     const count = selectedProcedures().length;
-    byId('complete-selected').disabled = !count;
+    byId('complete-selected').disabled = !count || planSync;
     byId('completion-count').textContent = count ? 'Выбрано: ' + count : '';
   }
 
   byId('editor').addEventListener('change', updateCompletionSelection);
-  byId('complete-selected').addEventListener('click', () => {
+  byId('complete-selected').addEventListener('click', async () => {
     const selection = selectedProcedures();
     if (!selection.length || plan.archived) return;
     const next = structuredClone(plan);
@@ -525,29 +964,26 @@
       next.draft[stage].procedures[procedure].done = true;
       next.published[stage].procedures[procedure].done = true;
     }
-    if (save(next, 'Пациент видит отметки о выполнении. Обновлено процедур: ' + selection.length)) {
+    if (await syncPlan(next, 'Пациент видит отметки о выполнении. Обновлено процедур: ' + selection.length)) {
       byId('message').focus();
     }
   });
 
   function renderPatient() {
-    const summary = byId('progress');
-    const timeline = byId('timeline');
-    timeline.replaceChildren();
-    summary.replaceChildren(make('h2', 'Анна Соколова'));
-    if (plan.archived || !plan.published.length) {
-      summary.append(make('p', 'Ваш план появится здесь после публикации врачом.'));
-      return;
-    }
-    const procedures = plan.published.flatMap(stage => stage.procedures);
+    byId('patient-care').hidden = patientAccount?.role !== 'patient';
+    if (patientAccount?.role === 'patient') renderPatientCare();
+  }
+
+  function renderTreatment(stages, summary, timeline) {
+    const procedures = stages.flatMap(stage => stage.procedures);
     const completed = procedures.filter(procedure => procedure.done).length;
     const meter = make('progress');
     meter.max = procedures.length;
     meter.value = completed;
     meter.setAttribute('aria-label', 'Прогресс лечения');
     summary.append(make('p', 'Выполнено процедур: ' + completed + ' из ' + procedures.length), meter);
-    const active = plan.published.findIndex(stage => stage.procedures.some(procedure => !procedure.done));
-    plan.published.forEach((stage, index) => {
+    const active = stages.findIndex(stage => stage.procedures.some(procedure => !procedure.done));
+    stages.forEach((stage, index) => {
       const { card, heading } = stageCard(stage);
       const complete = stage.procedures.every(procedure => procedure.done);
       const current = index === active;
@@ -566,49 +1002,58 @@
 
   function render() {
     renderProfile();
+    const canEdit = patientAccount?.role === 'doctor';
+    byId('demo-caption').hidden = !demoMode;
+    byId('patient-account').hidden = false;
+    byId('patient-directory').hidden = false;
+    byId('plan-actions').hidden = view === 'patient' || !canEdit;
+    renderAccount();
     const choice = byId('plan-choice');
     const options = plans.flatMap((item, index) => {
-      if (view === 'patient' && (item.archived || !item.published.length)) return [];
-      const state = item.archived ? 'Архив' : item.published.length ? 'Опубликован' : 'Черновик';
-      const option = make('option', 'План №' + (index + 1) + (view === 'doctor' ? ' · ' + state : ''));
+      const state = item.archived ? 'Архив' : item.remoteKey ? 'Опубликован' : 'Черновик';
+      const option = make('option', 'План №' + (index + 1) + ' · ' + state);
       option.value = index;
       return option;
     });
     choice.replaceChildren(...options);
-    if (view === 'patient' && options.length && !options.some(option => Number(option.value) === selectedPlan)) {
-      selectedPlan = Number(options[0].value);
-      plan = plans[selectedPlan];
-    }
-    choice.disabled = !options.length;
+    choice.disabled = !options.length || planSync;
     choice.value = selectedPlan;
     byId('new-plan').hidden = view === 'patient';
+    byId('new-plan').disabled = planSync;
     for (const role of ['doctor', 'patient']) {
       const selected = role === view;
-      byId(role).hidden = !selected;
+      byId(role).hidden = !selected || (role === 'doctor' && !canEdit);
+      byId(role + '-view').disabled = planSync;
       byId(role + '-view').setAttribute('aria-pressed', selected);
       byId(role + '-view').classList.toggle('secondary', !selected);
     }
-    if (view === 'doctor') renderDoctor();
-    else renderPatient();
+    if (view === 'doctor' && canEdit) renderDoctor();
+    if (view === 'patient') renderPatient();
   }
 
   byId('plan-choice').addEventListener('change', event => {
     selectedPlan = Number(event.currentTarget.value);
     plan = plans[selectedPlan];
+    recipient = '';
     byId('message').textContent = '';
     render();
   });
   byId('new-plan').addEventListener('click', () => openEstimate());
   for (const role of ['doctor', 'patient']) {
     byId(role + '-view').addEventListener('click', () => {
+      if (demoMode && patientAccount?.role !== role && [sampleDoctor.id, samplePatient.id].includes(patientAccount?.id)) {
+        accountCall('demo-account', { role });
+        return;
+      }
       view = role;
       byId('message').textContent = '';
       render();
+      if (patientAccount?.role === role) refreshCare(role === 'doctor' ? 'directory-status' : 'patient-care-status');
     });
   }
-  byId('archive-plan').addEventListener('click', () => {
+  byId('archive-plan').addEventListener('click', async () => {
     const archived = !plan.archived;
-    save({ ...plan, archived }, archived ? 'План перенесён в архив.' : 'План возвращён из архива.');
+    await syncPlan({ ...plan, archived }, archived ? 'План перенесён в архив.' : 'План возвращён из архива.', '/archive');
   });
   byId('sample').addEventListener('click', () => {
     const draft = [
@@ -618,13 +1063,22 @@
     ];
     save({ ...plan, draft }, 'Пример добавлен в черновик.');
   });
-  byId('publish').addEventListener('click', () => {
-    save({ ...plan, published: structuredClone(plan.draft) }, 'План доступен в профиле пациента.');
+  byId('publish').addEventListener('click', async () => {
+    const next = { ...plan, published: structuredClone(plan.draft) };
+    if (!next.remoteKey) {
+      const patient = careData.links.find(link => link.id === recipient && link.status === 'accepted');
+      if (!patient) return;
+      next.remoteKey = crypto.randomUUID();
+      next.recipientId = patient.id;
+      next.recipientName = patient.name;
+    }
+    await syncPlan(next, 'План доступен в профиле пациента.');
   });
   function load() {
     try {
-      const previous = JSON.parse(localStorage.getItem(key) ?? 'null') ?? emptyPlan();
-      plans = JSON.parse(localStorage.getItem(plansKey) ?? 'null') ?? [previous];
+      const storageKey = activePlansKey();
+      const previous = storageKey === plansKey ? JSON.parse(localStorage.getItem(key) ?? 'null') : null;
+      plans = JSON.parse(localStorage.getItem(storageKey) ?? 'null') ?? [previous ?? emptyPlan()];
       selectedPlan = Math.min(selectedPlan, plans.length - 1);
       plan = plans[selectedPlan];
       render();
@@ -641,12 +1095,18 @@
     renderProfile();
   }
   window.addEventListener('storage', event => {
-    if (event.key === plansKey || event.key === null) load();
+    if (event.key === activePlansKey() || event.key === null) load();
     if (event.key === profileKey || event.key === null) loadProfile();
   });
   loadProfile();
   render();
   load();
+  accountCall('session');
+  const refreshVisiblePatient = () => {
+    if (!document.hidden && view === 'patient' && patientAccount?.role === 'patient') refreshCare('patient-care-status');
+  };
+  document.addEventListener('visibilitychange', refreshVisiblePatient);
+  setInterval(refreshVisiblePatient, 15000);
 </script>
 </body>
 </html>
