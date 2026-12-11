@@ -44,6 +44,10 @@
 <main>
   <h1>План лечения</h1>
   <p class="muted">Демо для вымышленного пациента — Анна Соколова.</p>
+  <div class="actions">
+    <label>План <select id="plan-choice"></select></label>
+    <button id="new-plan" class="secondary">Новый план</button>
+  </div>
   <nav aria-label="Режим просмотра">
     <button id="doctor-view" aria-pressed="true">Кабинет врача</button>
     <button id="patient-view" aria-pressed="false" class="secondary">Профиль пациента</button>
@@ -72,6 +76,7 @@
 </main>
 <script>
   const key = 'dentalpay-treatment-v1';
+  const plansKey = 'dentalpay-treatment-plans-v1';
   const byId = id => document.getElementById(id);
   const make = (tag, text) => {
     const node = document.createElement(tag);
@@ -80,20 +85,20 @@
   };
   const emptyPlan = () => ({ draft: [], published: [] });
   let plan = emptyPlan();
+  let plans = [plan];
+  let selectedPlan = 0;
   let view = 'doctor';
 
-  function readPlan() {
-    const stored = JSON.parse(localStorage.getItem(key) ?? 'null');
-    return stored ?? emptyPlan();
-  }
-
   function save(next, message) {
+    const updated = plans.slice();
+    updated[selectedPlan] = next;
     try {
-      localStorage.setItem(key, JSON.stringify(next));
+      localStorage.setItem(plansKey, JSON.stringify(updated));
     } catch {
       byId('message').textContent = 'Не удалось сохранить план в этом браузере.';
       return;
     }
+    plans = updated;
     plan = next;
     render();
     byId('message').textContent = message;
@@ -200,6 +205,14 @@
   }
 
   function render() {
+    const choice = byId('plan-choice');
+    choice.replaceChildren(...plans.map((_, index) => {
+      const option = make('option', 'План №' + (index + 1));
+      option.value = index;
+      return option;
+    }));
+    choice.value = selectedPlan;
+    byId('new-plan').hidden = view === 'patient';
     for (const role of ['doctor', 'patient']) {
       const selected = role === view;
       byId(role).hidden = !selected;
@@ -210,6 +223,18 @@
     else renderPatient();
   }
 
+  byId('plan-choice').addEventListener('change', event => {
+    selectedPlan = Number(event.currentTarget.value);
+    plan = plans[selectedPlan];
+    byId('message').textContent = '';
+    render();
+  });
+  byId('new-plan').addEventListener('click', () => {
+    const previous = selectedPlan;
+    selectedPlan = plans.length;
+    save(emptyPlan(), 'Открыт новый черновик.');
+    if (selectedPlan >= plans.length) selectedPlan = previous;
+  });
   for (const role of ['doctor', 'patient']) {
     byId(role + '-view').addEventListener('click', () => {
       view = role;
@@ -239,14 +264,17 @@
   });
   function load() {
     try {
-      plan = readPlan();
+      const previous = JSON.parse(localStorage.getItem(key) ?? 'null') ?? emptyPlan();
+      plans = JSON.parse(localStorage.getItem(plansKey) ?? 'null') ?? [previous];
+      selectedPlan = Math.min(selectedPlan, plans.length - 1);
+      plan = plans[selectedPlan];
       render();
     } catch {
       byId('message').textContent = 'Не удалось загрузить сохранённый план.';
     }
   }
   window.addEventListener('storage', event => {
-    if (event.key === key || event.key === null) load();
+    if (event.key === plansKey || event.key === null) load();
   });
   render();
   load();
