@@ -51,11 +51,13 @@
   .catalog label { justify-content: space-between; padding: 8px; border: 1px solid #d6e4dd; border-radius: 8px }
   .catalog label:has(input:checked), .tooth-grid label:has(input:checked) { background: #dcefe5; border-color: #11634e }
   .catalog label strong { margin-left: auto; white-space: nowrap }
+  .catalog label > span { min-width: 0 }
   .tooth-grid { display: grid; gap: 4px; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)) }
   .tooth-grid label { border: 1px solid #d6e4dd; border-radius: 6px; padding: 4px }
   .estimate-lines { list-style: none; padding: 0; margin: 0 }
   .estimate-lines li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 10px 0; border-top: 1px solid #e1ebe5; overflow-wrap: anywhere }
   .estimate-lines button { padding: 4px 8px; font-size: .85rem }
+  .line-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px }
   .estimate-footer { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px }
   @media (max-width: 720px) { .estimate-layout { grid-template-columns: 1fr } }
 </style>
@@ -83,16 +85,13 @@
       <form id="catalog-form">
         <label>Поиск услуги <input id="service-search" type="text" placeholder="Например, кариес"></label>
         <div class="catalog" id="catalog" role="group" aria-label="Услуги"></div>
-        <fieldset>
-          <legend>Выберите зубы</legend>
-          <div class="tooth-grid" id="tooth-grid"></div>
-        </fieldset>
+        <p class="muted">Двойной щелчок по услуге сразу добавляет её в смету.</p>
         <button id="add-items" disabled>Добавить в смету</button>
       </form>
     </section>
     <section>
       <h3>Смета</h3>
-      <p class="muted" id="estimate-empty">Выберите услугу и номера зубов.</p>
+      <p class="muted" id="estimate-empty">Добавьте услугу, затем выберите зуб в её строке.</p>
       <ul class="estimate-lines" id="estimate-lines"></ul>
       <p id="estimate-total" role="status"></p>
       <p id="estimate-message" role="status" hidden></p>
@@ -102,6 +101,17 @@
     <button id="estimate-save" disabled>Сохранить черновик</button>
     <button id="estimate-cancel" class="secondary">Отмена</button>
   </div>
+</dialog>
+<dialog id="tooth-dialog" aria-labelledby="tooth-title">
+  <h2 id="tooth-title">Выбрать зуб</h2>
+  <p id="tooth-service" class="muted"></p>
+  <form id="tooth-form">
+    <div class="tooth-grid" id="tooth-grid" role="group" aria-label="Номер зуба"></div>
+    <div class="actions">
+      <button id="tooth-confirm" disabled>ОК</button>
+      <button id="tooth-cancel" type="button" class="secondary">Отмена</button>
+    </div>
+  </form>
 </dialog>
 <main>
   <h1>План лечения</h1>
@@ -176,12 +186,14 @@
   let estimateItems = [];
   let estimateStage = null;
   let selectedService = null;
-  const checkedTeeth = () => [...byId('tooth-grid').querySelectorAll('input:checked')];
+  const toothDialog = byId('tooth-dialog');
+  const toothForm = byId('tooth-form');
+  let toothLine = null;
   const procedureTitle = procedure => procedure.tooth ? procedure.name + ' · зуб ' + procedure.tooth : procedure.name;
   const priceTotal = items => items.reduce((sum, item) => sum + (item.price ?? 0), 0);
 
   function updateAddButton() {
-    byId('add-items').disabled = !selectedService || !checkedTeeth().length;
+    byId('add-items').disabled = !selectedService;
   }
 
   function renderCatalog() {
@@ -202,6 +214,10 @@
         selectedService = service;
         updateAddButton();
       });
+      label.addEventListener('dblclick', event => {
+        event.preventDefault();
+        addService(service);
+      });
       label.append(radio, make('span', service.name), make('strong', rubles.format(service.price)));
       return label;
     }));
@@ -211,9 +227,21 @@
 
   function renderEstimate() {
     byId('estimate-empty').hidden = estimateItems.length > 0;
-    byId('estimate-save').disabled = !estimateItems.length;
+    const needsTooth = estimateItems.some(item => !item.tooth);
+    byId('estimate-save').disabled = !estimateItems.length || needsTooth;
+    const message = byId('estimate-message');
+    message.hidden = !needsTooth;
+    message.textContent = needsTooth ? 'Выберите зуб в каждой строке, чтобы сохранить смету.' : '';
     byId('estimate-lines').replaceChildren(...estimateItems.map((item, index) => {
       const row = make('li');
+      const actions = make('div');
+      actions.className = 'line-actions';
+      const tooth = make('button', item.tooth ? '🦷 Зуб ' + item.tooth : '🦷 Выбрать зуб');
+      tooth.type = 'button';
+      tooth.className = 'secondary';
+      tooth.dataset.toothLine = index;
+      tooth.setAttribute('aria-label', (item.tooth ? 'Изменить зуб ' + item.tooth : 'Выбрать зуб') + ': ' + item.name);
+      tooth.addEventListener('click', () => openToothPicker(index));
       const remove = make('button', 'Убрать');
       remove.type = 'button';
       remove.className = 'secondary';
@@ -223,10 +251,26 @@
         renderEstimate();
         byId('service-search').focus();
       });
-      row.append(make('strong', procedureTitle(item)), make('span', rubles.format(item.price)), remove);
+      actions.append(tooth, remove);
+      row.append(make('strong', item.name), make('span', rubles.format(item.price)), actions);
       return row;
     }));
     byId('estimate-total').textContent = 'Итого: ' + rubles.format(priceTotal(estimateItems));
+  }
+
+  function addService(service) {
+    estimateItems.push({ name: service.name, price: service.price, tooth: null, done: false });
+    renderEstimate();
+  }
+
+  function openToothPicker(index) {
+    toothLine = index;
+    const item = estimateItems[index];
+    toothForm.reset();
+    if (item.tooth) toothForm.elements.tooth.value = item.tooth;
+    byId('tooth-service').textContent = item.name;
+    byId('tooth-confirm').disabled = !item.tooth;
+    toothDialog.showModal();
   }
 
   function openEstimate(stageIndex = null) {
@@ -234,7 +278,6 @@
     estimateItems = [];
     selectedService = null;
     byId('catalog-form').reset();
-    byId('tooth-grid').querySelectorAll('input').forEach(input => { input.checked = false; });
     byId('estimate-message').hidden = true;
     byId('estimate-title').textContent = stageIndex === null ? 'Создать план лечения' : 'Добавить услуги · ' + plan.draft[stageIndex].name;
     byId('estimate-save').textContent = stageIndex === null ? 'Сохранить черновик' : 'Добавить в этап';
@@ -249,28 +292,32 @@
       const tooth = String(quadrant * 10 + position);
       const label = make('label');
       const input = make('input');
-      input.type = 'checkbox';
+      input.type = 'radio';
+      input.name = 'tooth';
       input.value = tooth;
       label.append(input, make('span', tooth));
       byId('tooth-grid').append(label);
     }
   }
-  byId('tooth-grid').addEventListener('change', updateAddButton);
+  toothForm.addEventListener('change', () => { byId('tooth-confirm').disabled = !toothForm.elements.tooth.value; });
+  byId('tooth-cancel').addEventListener('click', () => toothDialog.close());
+  toothForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const tooth = toothForm.elements.tooth.value;
+    if (!tooth) return;
+    estimateItems[toothLine].tooth = tooth;
+    toothDialog.close();
+    renderEstimate();
+    byId('estimate-lines').querySelector('[data-tooth-line="' + toothLine + '"]').focus();
+  });
   byId('service-search').addEventListener('input', renderCatalog);
   byId('estimate-cancel').addEventListener('click', () => estimateDialog.close());
   byId('catalog-form').addEventListener('submit', event => {
     event.preventDefault();
-    if (!selectedService) return;
-    const teeth = checkedTeeth();
-    for (const tooth of teeth) {
-      estimateItems.push({ name: selectedService.name, price: selectedService.price, tooth: tooth.value, done: false });
-      tooth.checked = false;
-    }
-    updateAddButton();
-    renderEstimate();
+    if (selectedService) addService(selectedService);
   });
   byId('estimate-save').addEventListener('click', () => {
-    if (!estimateItems.length) return;
+    if (!estimateItems.length || estimateItems.some(item => !item.tooth)) return;
     const previous = selectedPlan;
     let next;
     if (estimateStage === null) {
